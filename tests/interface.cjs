@@ -17,7 +17,7 @@ async function main() {
     // Envios ao RH em cada situação da confirmação de recebimento.
     const diasAtras=n=>new Date(Date.now()-n*864e5).toISOString();
     const envio=(id,extra)=>({id,usuario_id:'teste',nome:'Funcionário de teste',remetente:'teste@example.invalid',destinatarios:['rh@example.invalid'],itens:[{inicio:'2026-10-10T22:00:00Z',minutos:30}],estado:'aceito',criado_em:diasAtras(20),aceito_em:diasAtras(20),pede_confirmacao:true,recebido_em:null,recebido_por:null,lembretes:0,ultimo_lembrete_em:null,...extra});
-    const envios=[envio('r-antigo',{pede_confirmacao:false}),envio('r-recebido',{recebido_em:'2026-11-16T14:30:00Z',recebido_por:'Maria do RH'}),envio('r-aguardando',{aceito_em:diasAtras(2)}),envio('r-alerta',{aceito_em:diasAtras(9)}),envio('r-bloqueado',{aceito_em:diasAtras(10),lembretes:1,ultimo_lembrete_em:diasAtras(0.1)})];
+    const envios=[envio('r-antigo',{pede_confirmacao:false}),envio('r-recebido',{recebido_em:'2026-11-16T14:30:00Z',recebido_por:'Maria do RH',copias:['gerencia.ti@example.invalid']}),envio('r-aguardando',{aceito_em:diasAtras(2)}),envio('r-alerta',{aceito_em:diasAtras(9)}),envio('r-bloqueado',{aceito_em:diasAtras(10),lembretes:1,ultimo_lembrete_em:diasAtras(0.1)})];
     window.testState=JSON.parse(sessionStorage.getItem('plantao-test-state')||'null')||{rows:fixture,reports:envios,payloads:[],lembretes:[],mailCalls:0,aiCalls:0};
     const persist=()=>sessionStorage.setItem('plantao-test-state',JSON.stringify(testState));
     // Token Microsoft válido na aba, para o envio não abrir o login.
@@ -42,7 +42,7 @@ async function main() {
       },
       functions:{invoke:async(name,{body})=>{
         if(name==='revisar-relatorio'){testState.aiCalls++;(testState.aiModos||(testState.aiModos=[])).push(body.modo);(testState.aiPedidos||(testState.aiPedidos=[])).push(body.modo==='tom'?{modo:body.modo,tom:body.tom}:{modo:body.modo});testState.aiPedidos.at(-1).texto=body.texto;if(body.modo==='tom'&&!window.failAI)return {data:{texto:'Relato reescrito no tom '+body.tom+'.'}};if(window.failAI)return {error:new Error('IA indisponível')};if(window.deferAI)await new Promise(resolve=>window.finishAI=resolve);return {data:{texto:body.modo==='ortografia'?'Fiz ajuste na rede e voltou a funcionar.':'Foi realizado o ajuste de rede, com restabelecimento da conexão.'}};}
-        if(body.acao==='config')return {data:{destinatarios:['rh@example.invalid'],remetente:'teste@example.invalid'}};
+        if(body.acao==='config')return {data:{destinatarios:['rh@example.invalid'],remetente:'teste@example.invalid',copias:window.copiasRH||[]}};
         if(body.acao==='pdf')return {data:{arquivo:'teste.pdf',base64:btoa('%PDF-1.4 teste')}};
         if(body.acao==='lembrete'){testState.lembretes.push(body.relatorio_id);const r=testState.reports.find(r=>r.id===body.relatorio_id);r.lembretes++;r.ultimo_lembrete_em=new Date().toISOString();persist();return {data:{id:r.id,estado:'lembrete'}};}
         testState.mailCalls++;
@@ -221,6 +221,8 @@ async function main() {
     // Envios ao RH: situação da confirmação de recebimento.
     const envioDe=id=>page.locator('#hHistorico .envio',{has:page.locator(`[data-h-pdf="${id}"]`)});
     assert.equal(await envioDe('r-antigo').locator('.tag').count(),0,'Envio antigo: só "Enviado", sem etiqueta');
+    assert.doesNotMatch(await envioDe('r-antigo').innerText(),/cópia/,'envio sem cópia não fala em cópia');
+    assert.match(await envioDe('r-recebido').innerText(),/para rh@example\.invalid, com cópia para gerencia\.ti@example\.invalid\./,'histórico mostra a cópia');
     assert.match(await envioDe('r-recebido').locator('.tag-ok').innerText(),/^Recebido pelo RH em 16\/11\/2026, 11:30 por Maria do RH$/);
     assert.equal(await envioDe('r-aguardando').locator('.tag-espera').innerText(),'Aguardando confirmação do RH');
     assert.equal(await envioDe('r-aguardando').locator('[data-h-lembrete]').count(),0,'Sem lembrete antes de 7 dias');
@@ -250,6 +252,15 @@ async function main() {
     const colunas=await page.locator('#hPreviewTabela th').allInnerTexts();
     assert.equal(colunas.some(c=>/Pausa/i.test(c)),false,'Prévia sem coluna Pausas');
     assert.match(await page.locator('#hPreviewTabela').innerText(),/—/,'Prévia mostra "—" no registro antigo');
+    await page.waitForFunction(()=>document.getElementById('hDestinatarios').textContent.includes('Para:'));
+    assert.doesNotMatch(await page.locator('#hDestinatarios').innerText(),/Cópia/,'sem cópia: não mostra "Cópia"');
+    await page.locator('#hCancelarEnvio').click();
+    // Com cópia para o gerente (RH_EMAILS_CC): o resumo mostra "Cópia: …".
+    await page.evaluate(()=>window.copiasRH=['gerencia.ti@example.invalid']);
+    await page.locator('#hPreparar').click();
+    await page.waitForFunction(()=>document.getElementById('hDestinatarios').textContent.includes('Para:'));
+    assert.equal(await page.locator('#hDestinatarios').innerText(),'De: teste@example.invalid (seu e-mail) · Para: rh@example.invalid · Cópia: gerencia.ti@example.invalid');
+    await page.evaluate(()=>window.copiasRH=[]);
     await page.locator('#hCancelarEnvio').click();
 
     // Editar: preenche solicitante e setor; UPDATE sem pausa_minutos.
