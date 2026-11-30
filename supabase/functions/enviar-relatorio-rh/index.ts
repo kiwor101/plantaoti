@@ -126,7 +126,16 @@ async function linkConfirmacao(relatorioId: string){
   return `${SITE}/confirmar.html?r=${relatorioId}&t=${await tokenConfirmacao(segredo,relatorioId)}`;
 }
 
-type Relatorio = {id:string;usuario_id:string;nome:string;destinatarios:string[];itens:Item[];estado:string;aceito_em:string|null;pede_confirmacao:boolean;recebido_em:string|null};
+type Relatorio = {id:string;usuario_id:string;nome:string;destinatarios:string[];copias?:string[];itens:Item[];estado:string;aceito_em:string|null;pede_confirmacao:boolean;recebido_em:string|null};
+
+// Cópias (CC) do envio ao RH, vindas do secret opcional RH_EMAILS_CC (lista por vírgula).
+// Quem está logado nunca fica em cópia (nem quando o gerente envia por outra pessoa),
+// e quem já está no "Para" também não. A RPC preparar_relatorio_horas repete essa regra.
+const normalizar = (s: string) => s.trim().toLowerCase();
+function copiasPara(lista: string, logado: string, destinatarios: string[]){
+  const fora=new Set([normalizar(logado),...destinatarios.map(normalizar)]);
+  return [...new Set(lista.split(',').map(normalizar).filter(Boolean))].filter(c=>!fora.has(c));
+}
 const assuntoDe = (r: Relatorio, itens: Item[]) => `Plantão TI · ${r.nome} · ${periodo(itens).texto}`;
 
 // E-mail no mesmo padrão dos Módulos: logo (anexo inline "cid"), área, título, blocos de resumo e tabela zebrada.
@@ -152,11 +161,12 @@ ${confirmar}<table style="border-collapse:collapse;font-size:12px"><thead><tr><t
 }
 
 // Envia pelo Graph (/me/sendMail). Fora do 202, registra no log o erro completo do Microsoft 365.
-async function enviarGraph(ms: string, ref: string, assunto: string, html: string, destinatarios: string[], anexos: unknown[]){
+async function enviarGraph(ms: string, ref: string, assunto: string, html: string, destinatarios: string[], anexos: unknown[], copias: string[]=[]){
+  const para=(lista: string[])=>lista.map(address=>({emailAddress:{address}}));
   let resp: Response;
   try {
     resp=await fetch('https://graph.microsoft.com/v1.0/me/sendMail',{method:'POST',headers:{Authorization:`Bearer ${ms}`,'Content-Type':'application/json'},
-      body:JSON.stringify({message:{subject:assunto,body:{contentType:'HTML',content:html},toRecipients:destinatarios.map(address=>({emailAddress:{address}})),attachments:anexos},saveToSentItems:true}),
+      body:JSON.stringify({message:{subject:assunto,body:{contentType:'HTML',content:html},toRecipients:para(destinatarios),...(copias.length?{ccRecipients:para(copias)}:{}),attachments:anexos},saveToSentItems:true}),
       signal:AbortSignal.timeout(20000)});
   }catch(e){console.error('Graph sem resposta',{relatorio:ref,erro:e instanceof Error?e.message:String(e)});return {ok:false,status:0};}
   if(resp.status===202)return {ok:true,status:202};
@@ -189,8 +199,10 @@ Deno.serve(async req => {
 
     // TESTE INICIAL: vai para o suporte da TI. Depois de validar, trocar para dp@santacasaandradina.org.
     const destinatarios=(Deno.env.get('RH_EMAILS')||'suporte.ti@santacasaandradina.org').split(',').map(s=>s.trim()).filter(Boolean);
+    // Cópia para o gerente de TI (RH_EMAILS_CC), já sem quem está logado e sem quem está no "Para".
+    const copias=copiasPara(Deno.env.get('RH_EMAILS_CC')||'',email,destinatarios);
     const body=await req.json();
-    if(body.acao==='config')return json({destinatarios,remetente:email});
+    if(body.acao==='config')return json({destinatarios,remetente:email,copias});
 
     // Só o gerente envia (ou baixa, ou lembra) o relatório de outro colaborador.
     const alvo=body.usuario||auth.user.id;
@@ -236,7 +248,9 @@ Deno.serve(async req => {
       if(erroLembrete)return json({error:erroLembrete.message},409);
       const itens=[...r.itens].sort((x,y)=>x.inicio.localeCompare(y.inicio)), por=enviadoPorDe(r);
       const html=montarEmail(r,itens,por,link,`Este relatório foi enviado em ${data(r.aceito_em!)} e ainda não teve o recebimento confirmado.`);
-      const envio=await enviarGraph(ms,r.id,`Lembrete: ${assuntoDe(r,itens)}`,html,r.destinatarios,anexos(r,itens,por));
+      // Mesmo cc do envio original (r.copias), sem quem está mandando o lembrete agora.
+      const ccLembrete=(r.copias||[]).filter(c=>normalizar(c)!==email);
+      const envio=await enviarGraph(ms,r.id,`Lembrete: ${assuntoDe(r,itens)}`,html,r.destinatarios,anexos(r,itens,por),ccLembrete);
       if(!envio.ok)return json({error:envio.status===0?'O Microsoft 365 não respondeu. Confira seus Itens Enviados no Outlook: o lembrete pode ter saído.':'O Microsoft 365 não aceitou o lembrete. Tente de novo mais tarde ou avise o gerente da TI.',codigo:envio.status===401?TOKEN_MS:undefined},502);
       return json({id:r.id,estado:'lembrete'});
     }
@@ -247,7 +261,8 @@ Deno.serve(async req => {
       if(!relatorio)return json({error:'Relatório não encontrado.'},404);
     }else{
       if(!Array.isArray(body.ids)||body.ids.length<1||body.ids.length>200||!body.versoes)return json({error:'Selecione de 1 a 200 atendimentos e confira a prévia.'},400);
-      const {data:r,error}=await admin.rpc('preparar_relatorio_horas',{p_usuario:alvo,p_ids:body.ids,p_versoes:body.versoes,p_destinatarios:destinatarios,p_remetente:email});
+      // p_copias só vai quando há cópia: sem o secret, a chamada fica igual à de antes da migration.
+      const {data:r,error}=await admin.rpc('preparar_relatorio_horas',{p_usuario:alvo,p_ids:body.ids,p_versoes:body.versoes,p_destinatarios:destinatarios,p_remetente:email,...(copias.length?{p_copias:copias}:{})});
       if(error)return json({error:error.message},409);
       relatorio=Array.isArray(r)?r[0]:r;
     }
@@ -258,7 +273,7 @@ Deno.serve(async req => {
     // O link só depende do id; pede_confirmacao vira true junto com 'aceito', ou seja,
     // só quando o e-mail com o link foi de fato aceito pelo Microsoft 365.
     const link=await linkConfirmacao(relatorio.id);
-    const envio=await enviarGraph(ms,relatorio.id,assuntoDe(relatorio,itens),montarEmail(relatorio,itens,por,link),relatorio.destinatarios,anexos(relatorio,itens,por));
+    const envio=await enviarGraph(ms,relatorio.id,assuntoDe(relatorio,itens),montarEmail(relatorio,itens,por,link),relatorio.destinatarios,anexos(relatorio,itens,por),relatorio.copias||[]);
     if(!envio.ok&&envio.status===0){
       await admin.from('relatorios_horas').update({ultimo_erro:'O Microsoft 365 não respondeu a tempo. Confira os Itens Enviados antes de tentar de novo.'}).eq('id',relatorio.id).eq('estado','pendente');
       return json({error:'O relatório foi preservado, mas o envio não foi confirmado. Confira seus Itens Enviados no Outlook antes de usar “Tentar novamente” no histórico.'},502);

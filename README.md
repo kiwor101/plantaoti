@@ -86,6 +86,17 @@ Teste local, com o Gemini simulado: `node tests/revisao-ia.cjs`.
 
 `ENVIO_RH_ATIVO = false` no `app-auth.js`: envio oculto; a prévia funciona sem chamar função de e-mail. A fonte local `supabase/functions/enviar-relatorio-rh/index.ts` foi preservada, sem nova publicação ou configuração. A função remota preexistente **`relatorio-rh`** é distinta e não foi tocada. Secrets de e-mail existentes não comprovam configuração da função local. Ativação e validação do envio permanecem pendentes.
 
+### Destinatários e cópia (secrets da função `enviar-relatorio-rh`)
+- **`RH_EMAILS`:** quem recebe o relatório (o "Para"), em lista separada por vírgula.
+- **`RH_EMAILS_CC`** (opcional, também separado por vírgula): quem vai **em cópia**. Por exemplo, `gerencia.ti@santacasaandradina.org` coloca o gerente de TI em cópia.
+  - **Quem está logado nunca fica em cópia.** Quando o gerente envia, inclusive em nome de outra pessoa, ele não se copia.
+  - **Quem já está no "Para" também não fica em cópia.**
+  - Maiúsculas, espaços e repetidos são tratados.
+  - A RPC `preparar_relatorio_horas` aplica a mesma regra e grava as cópias em `relatorios_horas.copias` (migração `202611300001_copia_gerente.sql`).
+  - O lembrete leva o mesmo cc do envio original.
+  - Sem o secret, o e-mail não leva cópia.
+- A tela mostra "Cópia: …" no resumo do envio e "com cópia para …" no histórico.
+
 ## Verificação
 
 Resultados registrados em 21/10/2026:
