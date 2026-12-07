@@ -56,10 +56,21 @@ async function main() {
   const moduleSource=await fs.readFile(path.join(root,'relatorios.js'),'utf8');
   const authSource=await fs.readFile(path.join(root,'app-auth.js'),'utf8');
   const loginStyles=await fs.readFile(path.join(root,'login.css'),'utf8');
+  const temaSource=await fs.readFile(path.join(root,'tema.js'),'utf8');
+  const offlineHtml=await fs.readFile(path.join(root,'offline.html'),'utf8');
+  const confirmarHtml=(await fs.readFile(path.join(root,'confirmar.html'),'utf8')).replace('<link rel="stylesheet" href="login.css">',()=>`<style>${loginStyles}</style>`).replace(/<link[^>]+>/g,'');
+  // O modo noturno precisa do script do <head> ANTES do CSS e do <body> (sem flash branco).
+  for(const [nome,src] of [['index.html',html],['relatorios.html',reportsHtml],['offline.html',offlineHtml]]){
+    const s=src.indexOf("localStorage.getItem('plantao-ti-tema')");
+    assert.ok(s>0&&s<src.indexOf('<style>')&&s<src.indexOf('<body'),`${nome}: script do tema no <head>, antes do CSS`);
+  }
+  // tema.js é "defer": aqui vai no fim do <body>, depois dos botões, como o navegador faria.
   const prepare=source=>source.replace(/<script src="https:\/\/cdn[^>]+><\/script>/,()=>`<script>${mock}</script>`)
     .replace('<script src="app-auth.js"></script>',()=>`<script>${authSource}</script>`)
     .replace('<script src="relatorios.js"></script>',()=>`<script>${moduleSource}</script>`)
     .replace('<script src="pwa.js" defer></script>','')
+    .replace('<script src="tema.js" defer></script>','')
+    .replace('</body>',()=>`<script>${temaSource}</script></body>`)
     .replace('<link rel="stylesheet" href="login.css">',()=>`<style>${loginStyles}</style>`)
     .replace(/<link[^>]+>/g,'');
   html=prepare(html);reportsHtml=prepare(reportsHtml);
@@ -67,7 +78,8 @@ async function main() {
   try{
     const page=await browser.newPage({viewport:{width:1440,height:1000},timezoneId:'America/Sao_Paulo',acceptDownloads:true}),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    const serve=route=>{const u=route.request().url();return u==='https://teste.invalid/'||u.startsWith('https://teste.invalid/index.html')?route.fulfill({contentType:'text/html',body:html}):u.startsWith('https://teste.invalid/relatorios.html')?route.fulfill({contentType:'text/html',body:reportsHtml}):route.abort();};
+    const serve=route=>{const u=route.request().url();return u==='https://teste.invalid/'||u.startsWith('https://teste.invalid/index.html')?route.fulfill({contentType:'text/html',body:html}):u.startsWith('https://teste.invalid/relatorios.html')?route.fulfill({contentType:'text/html',body:reportsHtml})
+      :u.startsWith('https://teste.invalid/offline.html')?route.fulfill({contentType:'text/html',body:offlineHtml}):u.startsWith('https://teste.invalid/confirmar.html')?route.fulfill({contentType:'text/html',body:confirmarHtml}):route.abort();};
     await page.route('**/*',serve);
 
     // --- Formulário: solicitante e setor obrigatórios, sem pausas ---
@@ -289,6 +301,80 @@ async function main() {
     assert.equal(await page.evaluate(()=>testState.rows.length),2,'Exclusão remove somente o registro selecionado');
 
     // Tela de login (Microsoft).
+    // --- Modo noturno (opcional; padrão claro) ---
+    const tema=p=>p.evaluate(()=>({attr:document.documentElement.getAttribute('data-theme'),salvo:(()=>{try{return localStorage.getItem('plantao-ti-tema');}catch{return 'erro';}})(),
+      meta:document.querySelector('meta[name="theme-color"]').getAttribute('content'),fundo:getComputedStyle(document.body).backgroundColor,
+      botoes:[...document.querySelectorAll('.btn-tema')].map(b=>[b.getAttribute('aria-pressed'),b.getAttribute('aria-label')])}));
+    // Contraste WCAG do texto contra o 1º fundo opaco dos ancestrais (AA: 4,5:1).
+    const contrastes=(p,sels)=>p.evaluate(sels=>{
+      const rgba=c=>c.match(/[\d.]+/g).map(Number),lum=c=>c.slice(0,3).map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4;}).reduce((s,v,i)=>s+v*[.2126,.7152,.0722][i],0);
+      const fundo=el=>{for(let e=el;e;e=e.parentElement){const c=rgba(getComputedStyle(e).backgroundColor);if(c.length===3||c[3]>=.99)return c;}return rgba(getComputedStyle(document.body).backgroundColor);};
+      return sels.map(s=>{const el=document.querySelector(s);if(!el)return {s,r:null};const a=lum(rgba(getComputedStyle(el).color)),b=lum(fundo(el));return {s,r:Math.round(((Math.max(a,b)+.05)/(Math.min(a,b)+.05))*100)/100};});
+    },sels);
+    const exigeAA=async(p,sels,onde)=>{for(const {s,r} of await contrastes(p,sels)){assert.ok(r!==null,`${onde}: ${s} não encontrado`);assert.ok(r>=4.5,`${onde}: contraste de ${s} = ${r}:1 (precisa de 4,5:1)`);}};
+    await page.setViewportSize({width:1440,height:1000});
+    await page.goto('https://teste.invalid/index.html');await page.locator('#horasForm').waitFor({state:'visible'});
+    let t=await tema(page);
+    assert.equal(t.attr,null,'padrão: claro');assert.equal(t.salvo,null);assert.equal(t.meta,'#1769df');assert.equal(t.fundo,'rgb(244, 247, 252)');
+    assert.deepEqual(t.botoes,[['false','Modo noturno'],['false','Modo noturno']],'botão lua/sol no login e no topo');
+    await page.locator('header .btn-tema').click();
+    t=await tema(page);
+    assert.equal(t.attr,'dark','o botão liga o escuro');assert.equal(t.salvo,'escuro','e grava a escolha');assert.equal(t.meta,'#0f1420','barra do celular acompanha');
+    assert.equal(t.fundo,'rgb(15, 20, 32)');assert.deepEqual(t.botoes.map(b=>b[0]),['true','true']);
+    await page.reload();await page.locator('#horasForm').waitFor({state:'visible'});
+    t=await tema(page);assert.equal(t.attr,'dark','ao recarregar continua escuro');assert.equal(t.meta,'#0f1420');
+    // Erro da IA visível no escuro, com contraste.
+    await page.locator('#hSolucao').fill('curto');await page.locator('#hMelhorarIA').click();await page.locator('[data-ia-modo="melhorar"]').click();
+    await exigeAA(page,['#horasTitulo','label[for="hTitulo"]','#hTitulo','#hSolucao','#hPrevia','#hMelhorarIA','#hSalvar','header #quem','header h1','.horas-nav a','.etapas button','#hIAMensagem','.resumo-metrica strong','.resumo-observacao'],'Novo relatório (escuro)');
+    await page.screenshot({path:path.join(review,'escuro-novo-relatorio.png'),fullPage:true});
+    await page.locator('#hMelhorarIA').click();
+    await exigeAA(page,['#hIAMenu [data-ia-modo="melhorar"]','#hIATons','#hIAMenu [data-ia-tom="casual"]'],'menu Melhorar texto (escuro)');
+    await page.locator('#hIAMenu').screenshot({path:path.join(review,'escuro-menu-ia.png')});
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:375,height:812});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'375 px sem rolagem lateral (escuro)');
+    await page.screenshot({path:path.join(review,'escuro-novo-relatorio-celular.png'),fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+    // Meus relatórios no escuro: painel, lista, etiquetas e envios ao RH.
+    await page.goto('https://teste.invalid/relatorios.html');
+    await page.waitForFunction(()=>document.getElementById('hResumo').textContent.includes('atendimento(s)'));
+    assert.equal((await tema(page)).attr,'dark','escolha vale nas outras páginas');
+    await exigeAA(page,['#hRegistrosTitulo','.rel-sub','.rel-total strong','#hResumo','#hQtdEnviar','#hSemConfirmacao','.rel-chips button[aria-pressed="true"]','.rel-chips button[aria-pressed="false"]',
+      '.rel-situacao button[aria-pressed="true"]','.dia h4 span','.reg summary','.reg-quem span','.reg .tag','.reg .tag-fds','.reg-dur','#hLista [data-h-excluir]','#hHistorico .envio .meta',
+      '#hHistorico .tag-ok','#hHistorico .tag-espera','#hHistorico .tag-alerta','.regua-dia span','.regua-plantao','#hPreparar'],'Meus relatórios (escuro)');
+    await page.screenshot({path:path.join(review,'escuro-relatorios.png'),fullPage:true});
+    await page.locator('#hLista [data-h-excluir]').first().click();
+    await exigeAA(page,['.registro-exclusao p','[data-h-confirmar]','[data-h-cancelar-exclusao]'],'confirmação de exclusão (escuro)');
+    await page.locator('[data-h-cancelar-exclusao]').click();
+    await page.setViewportSize({width:375,height:812});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'375 px sem rolagem lateral (escuro)');
+    await page.screenshot({path:path.join(review,'escuro-relatorios-celular.png'),fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+    // Tela de login no escuro (com o botão lua/sol) e página "Sem conexão".
+    await page.goto('https://teste.invalid/index.html?preview-login');await page.locator('#telaLogin').waitFor({state:'visible'});
+    assert.equal(await page.locator('.login-panel>.btn-tema').getAttribute('aria-pressed'),'true');
+    await exigeAA(page,['.login-panel h1','.login-panel-intro','.login-remember','.login-microsoft-help','#btnEntrar'],'login (escuro)');
+    await page.screenshot({path:path.join(review,'escuro-login.png'),fullPage:true});
+    await page.setViewportSize({width:375,height:812});await page.screenshot({path:path.join(review,'escuro-login-celular.png'),fullPage:true});
+    await page.setViewportSize({width:1440,height:1000});
+    await page.goto('https://teste.invalid/offline.html');
+    assert.equal((await tema(page)).attr,'dark','offline.html segue a escolha');await exigeAA(page,['h1','p','button'],'Sem conexão (escuro)');
+    // confirmar.html (página do RH) fica sempre clara.
+    await page.goto('https://teste.invalid/confirmar.html');
+    assert.equal(await page.evaluate(()=>document.documentElement.getAttribute('data-theme')),null,'confirmar.html não muda');
+    // O botão volta ao claro e grava.
+    await page.goto('https://teste.invalid/index.html');await page.locator('#horasForm').waitFor({state:'visible'});
+    await page.locator('header .btn-tema').click();
+    t=await tema(page);assert.equal(t.attr,null,'o botão volta ao claro');assert.equal(t.salvo,'claro');assert.equal(t.meta,'#1769df');assert.equal(t.fundo,'rgb(244, 247, 252)');
+    await page.reload();await page.locator('#horasForm').waitFor({state:'visible'});assert.equal((await tema(page)).attr,null);
+    // Sistema em modo escuro, sem escolha salva: abre claro (não segue prefers-color-scheme).
+    const sistemaEscuro=await browser.newPage({viewport:{width:1440,height:900},colorScheme:'dark'});
+    sistemaEscuro.on('pageerror',e=>errors.push(e.message));await sistemaEscuro.route('**/*',serve);
+    await sistemaEscuro.goto('https://teste.invalid/index.html?preview-login');await sistemaEscuro.locator('#telaLogin').waitFor({state:'visible'});
+    assert.equal(await sistemaEscuro.evaluate(()=>matchMedia('(prefers-color-scheme: dark)').matches),true);
+    t=await tema(sistemaEscuro);assert.equal(t.attr,null,'sistema escuro sem escolha: abre claro');assert.equal(t.fundo,'rgb(255, 255, 255)');
+    await sistemaEscuro.close();
+
     const loginPage=await browser.newPage({viewport:{width:1440,height:900}});
     loginPage.on('pageerror',e=>errors.push(e.message));
     await loginPage.route('**/*',serve);

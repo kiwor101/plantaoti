@@ -52,6 +52,14 @@ Publique **`index.html` e `relatorios.js` juntos**, no mesmo diretório, em hosp
 
 **Projeto atual `vidwjeyguypqhcuhgmar`, em 21/10/2026:** as três migrações já estão aplicadas; não repita `schema.sql` nem as migrações. A 001 de horas foi aplicada e testada no turno anterior, preservando perfis e chamados. Passaram testes transacionais de cálculo, pausas, virada de dia, sobreposição, isolamento por usuário, reserva e bloqueio de edição. A 002 foi aplicada pelo SQL Editor; passaram 10 revisões permitidas, 11ª bloqueada, renovação da janela e permissões. O teste terminou com rollback sem deixar contadores de teste. A 003 foi aplicada pelo SQL Editor sem excluir registros; a política de exclusão, a permissão para `authenticated` e o gatilho de proteção foram confirmados em consulta somente leitura.
 
+## Modo noturno (opcional)
+
+- **Padrão:** claro, para todo mundo, mesmo com o celular ou o Windows em modo escuro. O sistema não segue `prefers-color-scheme`.
+- **Como ligar:** pelo botão lua/sol (`.btn-tema`) no topo do app e na tela de login. A escolha fica no aparelho, em `localStorage['plantao-ti-tema']` (`'escuro'` ou `'claro'`). Sem `localStorage`, fica claro.
+- **Sem flash branco:** um script síncrono no `<head>` de `index.html`, `relatorios.html` e `offline.html` aplica `data-theme="dark"` no `<html>` antes de pintar a tela, e acerta o `theme-color` da barra do celular (`#1769df` no claro, `#0f1420` no escuro). O `tema.js` liga os botões.
+- **Cores:** são variáveis em `login.css`, com `:root` para o claro e `:root[data-theme="dark"]` para o escuro. Todos os pares de texto e fundo passam no AA (4,5:1), e o teste confere isso no navegador.
+- **Não muda:** `confirmar.html` (página do RH), o e-mail e o PDF continuam sempre claros.
+
 ## Revisão opcional com IA (Gemini)
 
 O botão **Melhorar texto ▾** abre um menu no estilo do Infradesk:
