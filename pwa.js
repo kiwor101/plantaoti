@@ -23,13 +23,13 @@
       if (document.getElementById('pwaAviso')) return;
       const css = document.createElement('style');
       css.textContent = `
-        #pwaAviso{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:9999;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px;background:#fff;color:#10213c;border:1px solid #d8e2f0;border-radius:12px;box-shadow:0 10px 30px rgba(16,33,60,.18);font:14px/1.4 "IBM Plex Sans",system-ui,sans-serif}
+        #pwaAviso{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:9999;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 14px;background:var(--card,#fff);color:var(--ink,#10213c);border:1px solid var(--line,#d8e2f0);border-radius:12px;box-shadow:0 10px 30px rgba(16,33,60,.18);font:14px/1.4 "IBM Plex Sans",system-ui,sans-serif}
         #pwaAviso img{width:40px;height:40px;border-radius:9px;flex:none}
         #pwaAviso p{margin:0;flex:1}
         #pwaAviso strong{display:block}
         #pwaAviso button{font:inherit;min-height:40px;border-radius:8px;cursor:pointer}
-        #pwaInstalar{background:#1769df;color:#fff;border:0;padding:0 14px;font-weight:600}
-        #pwaFechar{background:none;border:0;width:40px;color:#506481;font-size:20px}`;
+        #pwaInstalar{background:var(--brand,#1769df);color:var(--brand-ink,#fff);border:0;padding:0 14px;font-weight:600}
+        #pwaFechar{background:none;border:0;width:40px;color:var(--mute,#506481);font-size:20px}`;
       const div = document.createElement('div');
       div.id = 'pwaAviso';
       div.setAttribute('role', 'dialog');
