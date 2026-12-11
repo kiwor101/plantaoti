@@ -9,7 +9,7 @@ Este fork usa o front do Pedro com a **nossa conexão**:
 - **Supabase `iyrlbfrsrolwhybumler`** (configurado em `app-auth.js`), não o `vidwjeyguypqhcuhgmar` citado abaixo.
 - **Login com Microsoft** (`signInWithOAuth` provider `azure`, sempre com escolha de conta). Não há e-mail/senha.
 - **Lista de e-mails liberados** (`emails_permitidos` + `private.eh_permitido()`), criada por `login-microsoft.sql`.
-- Domínio `plantaoti.santacasaandradina.org` (`CNAME`) e rotina anti-pausa em `.github/workflows/manter-supabase-ativo.yml`.
+- Domínio `plantaoti.santacasaandradina.org` (`CNAME`) e rotina anti-pausa em `.github/workflows/manter-supabase-ativo.yml`: 2 vezes por dia (07:17 e 19:17) faz 2 consultas leves de leitura ao banco, porque o Supabase gratuito pausa projetos com pouca atividade diária; se o GitHub desligar o agendamento após 60 dias sem atividade no repositório, reative em Actions.
 
 Banco deste projeto, em ordem (só o que ainda não foi aplicado):
 

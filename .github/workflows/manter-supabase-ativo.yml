@@ -1,11 +1,16 @@
-# Evita que o Supabase gratuito pause o projeto por falta de uso (pausa após ~7 dias parado).
-# Roda a cada 3 dias e faz uma consulta simples ao banco. Também dá para rodar na mão:
+# Evita que o Supabase gratuito pause o projeto por pouca atividade. A doc do Supabase
+# (guides/platform/free-project-pausing) pede algumas requisições ao banco todo dia.
+# Roda 2 vezes por dia, todos os dias, fora da hora cheia (o GitHub atrasa os horários
+# cheios), e faz 2 consultas leves de leitura. Também dá para rodar na mão:
 # GitHub > Actions > "Manter Supabase ativo" > Run workflow.
+#
+# Atenção: o GitHub desliga workflows agendados após 60 dias sem atividade no
+# repositório. Se parar, reative em Actions > Manter Supabase ativo > Enable.
 name: Manter Supabase ativo
 
 on:
   schedule:
-    - cron: "0 12 */3 * *"   # 09h (Brasília), a cada 3 dias
+    - cron: "17 10,22 * * *"   # 07:17 e 19:17 (Brasília), todos os dias
   workflow_dispatch:
 
 jobs:
@@ -18,8 +23,22 @@ jobs:
           SUPABASE_URL: https://iyrlbfrsrolwhybumler.supabase.co
           SUPABASE_KEY: sb_publishable_DzO4wyz9PQsy8enPNF00tg_RHlVStkh
         run: |
+          # Só leitura, sem chave de serviço. O RLS devolve vazio para a chave pública.
+          # chamados é a única tabela liberada para leitura anônima, então a 2ª consulta
+          # é uma contagem nela (outro SQL no banco; nenhuma linha volta).
+          falhou=0
+
           code=$(curl -s -o /dev/null -w "%{http_code}" \
             "$SUPABASE_URL/rest/v1/chamados?select=id&limit=1" \
             -H "apikey: $SUPABASE_KEY")
-          echo "Supabase respondeu HTTP $code"
-          test "$code" = "200"
+          echo "Consulta 1 (chamados, 1 linha): HTTP $code"
+          [ "$code" = "200" ] || falhou=1
+
+          code=$(curl -s -I -o /dev/null -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/chamados?select=id" \
+            -H "apikey: $SUPABASE_KEY" \
+            -H "Prefer: count=exact")
+          echo "Consulta 2 (chamados, contagem): HTTP $code"
+          [ "$code" = "200" ] || falhou=1
+
+          exit $falhou
